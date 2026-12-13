@@ -249,7 +249,9 @@ struct ChatWebView: NSViewRepresentable {
 
 // MARK: - 预览
 
+#if DEBUG
 #Preview {
     ChatWebView(viewModel: ChatWebViewModel(), isDark: false)
         .frame(width: 420, height: 520)
 }
+#endif

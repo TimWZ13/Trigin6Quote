@@ -10,7 +10,7 @@ struct ChatMainView: View {
 
     var body: some View {
         ZStack {
-            AppTheme.backgroundGradient(for: colorScheme)
+            AppBackgroundView()
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -252,7 +252,9 @@ struct ChatInfoView: View {
 
 // MARK: - 预览
 
+#if DEBUG
 #Preview {
     ChatMainView()
         .frame(width: 800, height: 600)
 }
+#endif

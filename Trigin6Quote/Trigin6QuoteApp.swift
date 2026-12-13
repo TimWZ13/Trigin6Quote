@@ -2,10 +2,10 @@ import SwiftUI
 import AppKit
 
 /// 应用元信息 — 集中管理版本号与版权，便于全局维护与防篡改
-/// 版本编号规则：第1位=界面大更新，第2位=功能更新，第3位=修复问题
+/// 版本编号规则：第1位=界面，第2位=功能，第3位=现有基础优化，第4位=Bug 修复
 /// ©️Trigin
 enum AppInfo {
-    static let version = "1.2.3"
+    static let version = "2.3.1.10"
     static let copyright = "©️Trigin 2026"
     static let appName = "Trigin6Quote"
 
@@ -30,6 +30,8 @@ struct Trigin6QuoteApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = QuoteStore()
     @StateObject private var windowOpener = WindowOpener()
+    // v1.3.0 新增：GitHub Releases 自动更新 ©️Trigin
+    @StateObject private var updateChecker = UpdateChecker()
     // 外观模式：0=跟随系统 1=浅色 2=深色
     @AppStorage("appearanceMode") private var appearanceMode: Int = 0
     // 首次启动欢迎页 — v1.2.3 新增 ©️Trigin
@@ -50,6 +52,7 @@ struct Trigin6QuoteApp: App {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(windowOpener)
+                .environmentObject(updateChecker)
                 .frame(minWidth: 900, minHeight: 640)
                 .preferredColorScheme(preferredScheme)
                 // v1.2.3 首次启动欢迎页 ©️Trigin
@@ -74,6 +77,12 @@ struct Trigin6QuoteApp: App {
                     NSApp.orderFrontStandardAboutPanel(nil)
                 }
             }
+            // v1.3.0 新增：手动检查更新 ©️Trigin
+            CommandGroup(after: .appInfo) {
+                Button("检查更新…") {
+                    Task { await updateChecker.checkForUpdates(manual: true) }
+                }
+            }
             CommandGroup(after: .appSettings) {
                 Button("显示主窗口") {
                     windowOpener.openMain?()
@@ -91,6 +100,11 @@ struct Trigin6QuoteApp: App {
                 }
                 .keyboardShortcut("l", modifiers: .command)
 
+                Button("随机一句") {
+                    store.randomQuote()
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
                 Button("收藏当前语录") {
                     store.toggleFavorite(store.currentQuote)
                 }
@@ -100,6 +114,11 @@ struct Trigin6QuoteApp: App {
                     store.copyQuote(store.currentQuote)
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
+
+                Button("复制为图片") {
+                    QuoteImageExporter.copyToPasteboard(store.currentQuote, fontSize: store.quoteFontSize)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .option])
             }
         }
 
@@ -107,6 +126,7 @@ struct Trigin6QuoteApp: App {
             MenuBarView()
                 .environmentObject(store)
                 .environmentObject(windowOpener)
+                .environmentObject(updateChecker)
                 .preferredColorScheme(preferredScheme)
         } label: {
             Image(systemName: "6.circle.fill")
@@ -117,6 +137,7 @@ struct Trigin6QuoteApp: App {
         Settings {
             SettingsView()
                 .environmentObject(store)
+                .environmentObject(updateChecker)
                 .preferredColorScheme(preferredScheme)
         }
     }

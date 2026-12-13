@@ -32,7 +32,7 @@ struct FavoritesView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                AppTheme.backgroundGradient(for: colorScheme)
+                AppBackgroundView()
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {
@@ -46,7 +46,7 @@ struct FavoritesView: View {
                             ContentUnavailableView(
                                 "暂无收藏",
                                 systemImage: "bookmark",
-                                description: Text("点击语录卡片下方的收藏按钮来保存喜欢的语录")
+                                description: Text("点击主界面工具栏的心形按钮保存喜欢的语录")
                             )
                             .foregroundStyle(AppTheme.textSecondary(for: colorScheme))
                         } else if filteredFavorites.isEmpty {
@@ -271,7 +271,7 @@ struct AllQuotesView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                AppTheme.backgroundGradient(for: colorScheme)
+                AppBackgroundView()
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {

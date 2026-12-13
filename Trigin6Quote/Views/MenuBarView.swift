@@ -72,7 +72,7 @@ struct MenuBarView: View {
 
             // 聊天 WebView 区域
             ZStack {
-                AppTheme.backgroundGradient(for: colorScheme)
+                AppBackgroundView()
 
                 ChatWebView(viewModel: chatViewModel, isDark: colorScheme == .dark)
 
@@ -117,7 +117,7 @@ struct MenuBarView: View {
             }
         }
         .frame(width: 420, height: 520)
-        .background(AppTheme.backgroundGradient(for: colorScheme))
+        .background(AppBackgroundView())
     }
 
     // MARK: - 语录视图
@@ -221,7 +221,7 @@ struct MenuBarView: View {
         .padding(12)
         .frame(width: 320)
         .background(
-            AppTheme.backgroundGradient(for: colorScheme)
+            AppBackgroundView()
                 .ignoresSafeArea()
         )
     }

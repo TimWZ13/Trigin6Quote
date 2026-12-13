@@ -10,6 +10,9 @@ final class QuoteStore: ObservableObject {
     @Published var favorites: [Quote] = []
     @Published var viewedDates: [Date: Quote] = [:]
     @Published private(set) var quoteFontSize: CGFloat
+    /// 当前展示的是从完整语录库随机抽取的一条，而非今日 6 条之一。
+    /// 用于让分页圆点暂时不误导用户。©️Trigin · v2.3.0
+    @Published private(set) var isShowingRandomQuote = false
 
     /// 用户当前选中的「每日分类」。nil 表示跨全部分类（默认）。
     /// 用于主界面顶部的分类 chip 筛选。©️Trigin
@@ -23,53 +26,85 @@ final class QuoteStore: ObservableObject {
     private let allQuotes: [Quote]
     private let favoritesKey = "favoriteQuotes"
     private let currentIndexKey = "currentTrigin6Index"
-    /// 收藏 ID 缓存，使 isFavorite 判定从 O(n) 降为 O(1)
-    /// 始终与 favorites 数组保持同步。©️Trigin
-    private var favoriteIDs: Set<UUID> = []
+    /// 收藏正文键缓存，使 isFavorite 判定从 O(n) 降为 O(1)。
+    /// 不使用每次启动都会重新生成的 Quote.id。©️Trigin · v2.3.1.10
+    private var favoriteKeys: Set<String> = []
 
     init() {
+        // @AppStorage 的默认值只作用于对应视图；这里同步注册全局默认值，
+        // 避免首次启动时把“中号字 / 分享签名”误读成 0 / false。
+        UserDefaults.standard.register(defaults: [
+            "quoteFontSize": 1,
+            "shareWithSignature": true,
+            "autoCheckUpdates": true
+        ])
+
         let allQ = QuoteData.uniqueQuotes
-        let favs = Self.loadFavoritesStatic()
+        let loadedFavorites = Self.loadFavoritesStatic()
+        var seenFavoriteKeys = Set<String>()
+        let favs = loadedFavorites.filter { quote in
+            guard !quote.stableKey.isEmpty else { return false }
+            return seenFavoriteKeys.insert(quote.stableKey).inserted
+        }
+        let didCleanFavorites = favs.count != loadedFavorites.count
 
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         let savedDate = UserDefaults.standard.object(forKey: "lastTrigin6Date") as? Date
         let savedIndices = UserDefaults.standard.array(forKey: "dailyTrigin6Indices") as? [Int]
         let savedIndex = UserDefaults.standard.integer(forKey: "currentTrigin6Index")
-        // 恢复上次选中的分类筛选（如果有）
-        let restoredCategory = UserDefaults.standard.string(forKey: "selectedDailyCategory")
+        // 恢复上次选中的分类筛选；若升级后分类已移除，则回退到全库。
+        let savedCategory = UserDefaults.standard.string(forKey: "selectedDailyCategory")
+        let restoredCategory = savedCategory.flatMap { category in
+            allQ.contains { QuoteData.normalizedCategory(for: $0) == category } ? category : nil
+        }
+        if savedCategory != nil, restoredCategory == nil {
+            UserDefaults.standard.removeObject(forKey: "selectedDailyCategory")
+        }
 
         var daily: [Quote] = []
         var idx: Int = 0
+        var didRestoreDaily = false
 
-        if restoredCategory == nil,
+        if savedCategory == nil,
            let savedDate = savedDate,
            calendar.isDate(savedDate, inSameDayAs: today),
            let savedIndices = savedIndices,
            savedIndices.count == 6,
-           savedIndex < 6 {
-            // 同一天 + 未启用分类筛选，恢复跨分类结果
-            daily = savedIndices.compactMap { i in allQ[safe: i] }
-            idx = savedIndex
-        } else {
+           Set(savedIndices).count == 6,
+           (0..<6).contains(savedIndex) {
+            // 同一天 + 未启用分类筛选，恢复跨分类结果。
+            // 索引必须全部有效，不能只凭 UserDefaults 数组长度判断。
+            let restored = savedIndices.compactMap { i in allQ[safe: i] }
+            if restored.count == 6 {
+                daily = restored
+                idx = savedIndex
+                didRestoreDaily = true
+            }
+        }
+
+        if !didRestoreDaily {
             // 新的一天、数据损坏或已启用分类筛选，重新生成
             let pool = restoredCategory.flatMap { QuoteData.quotesInCategory($0) } ?? allQ
             daily = Self.generateTrigin6Quotes(from: pool, for: today)
             idx = 0
-            if restoredCategory == nil {
-                // 只在无分类筛选时保存为"今日默认6条"
-                let indices = daily.compactMap { q in allQ.firstIndex { $0.id == q.id } }
-                UserDefaults.standard.set(indices, forKey: "dailyTrigin6Indices")
-                UserDefaults.standard.set(today, forKey: "lastTrigin6Date")
-                UserDefaults.standard.set(0, forKey: "currentTrigin6Index")
+            if restoredCategory == nil, daily.count == 6 {
+                // 只在无分类筛选且生成完整时保存为"今日默认6条"
+                let indices = daily.compactMap { q in allQ.firstIndex { $0.stableKey == q.stableKey } }
+                if indices.count == 6 {
+                    UserDefaults.standard.set(indices, forKey: "dailyTrigin6Indices")
+                    UserDefaults.standard.set(today, forKey: "lastTrigin6Date")
+                    UserDefaults.standard.set(0, forKey: "currentTrigin6Index")
+                }
             }
         }
 
-        let quote = (idx < daily.count) ? daily[idx] : (daily.first ?? Quote(text: "今日语录加载中...", author: "", category: ""))
+        let quote = daily[safe: idx] ?? daily.first
+            ?? Quote(text: "今日语录加载中...", author: "", category: "")
 
         self.allQuotes = allQ
         self.favorites = favs
-        self.favoriteIDs = Set(favs.map { $0.id })
+        self.favoriteKeys = Set(favs.map { $0.stableKey })
         self.dailyQuotes = daily
         self.currentIndex = idx
         self.currentQuote = quote
@@ -89,6 +124,11 @@ final class QuoteStore: ObservableObject {
                 boundSelf?.refreshFontSize()
             }
         }
+
+        // 清理旧版本因随机 UUID 失效而重复添加的收藏。
+        if didCleanFavorites {
+            saveFavorites()
+        }
     }
 
     /// 根据当前 selectedDailyCategory 重新抽取 dailyQuotes。
@@ -103,6 +143,7 @@ final class QuoteStore: ObservableObject {
         let newIdx = keepingIndex ? min(currentIndex, newDaily.count - 1) : 0
         currentIndex = newIdx
         currentQuote = newDaily[newIdx]
+        isShowingRandomQuote = false
     }
 
     private static func computeFontSize() -> CGFloat {
@@ -160,27 +201,35 @@ final class QuoteStore: ObservableObject {
             switch strategy {
             case .merge:
                 var inserted = 0
-                for q in incoming where !isFavorite(q) {
+                for q in incoming where !q.stableKey.isEmpty {
+                    guard !isFavorite(q) else { continue }
                     favorites.append(q)
-                    favoriteIDs.insert(q.id)
+                    favoriteKeys.insert(q.stableKey)
                     inserted += 1
                 }
+                let skipped = incoming.count - inserted
                 saveFavorites()
                 return ImportSummary(
                     imported: inserted,
-                    skipped: incoming.count - inserted,
+                    skipped: skipped,
                     total: incoming.count,
-                    message: "合并完成：新增 \(inserted) 条，跳过 \(incoming.count - inserted) 条重复"
+                    message: "合并完成：新增 \(inserted) 条，跳过 \(skipped) 条重复"
                 )
             case .replace:
-                favorites = incoming
-                favoriteIDs = Set(incoming.map { $0.id })
+                var seen = Set<String>()
+                let uniqueIncoming = incoming.filter { q in
+                    guard !q.stableKey.isEmpty, !seen.contains(q.stableKey) else { return false }
+                    seen.insert(q.stableKey)
+                    return true
+                }
+                favorites = uniqueIncoming
+                favoriteKeys = seen
                 saveFavorites()
                 return ImportSummary(
-                    imported: incoming.count,
-                    skipped: 0,
+                    imported: uniqueIncoming.count,
+                    skipped: incoming.count - uniqueIncoming.count,
                     total: incoming.count,
-                    message: "已替换为导入文件中的 \(incoming.count) 条收藏"
+                    message: "已替换为导入文件中的 \(uniqueIncoming.count) 条收藏"
                 )
             }
         } catch {
@@ -214,6 +263,7 @@ final class QuoteStore: ObservableObject {
 
     func nextQuote() {
         guard !dailyQuotes.isEmpty else { return }
+        isShowingRandomQuote = false
         withAnimation(.easeInOut(duration: 0.35)) {
             currentIndex = (currentIndex + 1) % dailyQuotes.count
             currentQuote = dailyQuotes[currentIndex]
@@ -223,6 +273,7 @@ final class QuoteStore: ObservableObject {
 
     func previousQuote() {
         guard !dailyQuotes.isEmpty else { return }
+        isShowingRandomQuote = false
         withAnimation(.easeInOut(duration: 0.35)) {
             currentIndex = (currentIndex - 1 + dailyQuotes.count) % dailyQuotes.count
             currentQuote = dailyQuotes[currentIndex]
@@ -230,16 +281,36 @@ final class QuoteStore: ObservableObject {
         UserDefaults.standard.set(currentIndex, forKey: currentIndexKey)
     }
 
+    /// 从完整语录库随机抽取一条，避免「随机」只在今日 6 条中循环。
+    /// 不覆盖今日进度，之后点击上一条/下一条会回到今日序列。©️Trigin
+    func randomQuote() {
+        guard !allQuotes.isEmpty else { return }
+        var candidate = allQuotes.randomElement()
+        if allQuotes.count > 1, candidate?.stableKey == currentQuote.stableKey {
+            // 随机恰好命中当前语录时，顺序取下一条，确保本次一定不同。
+            let currentPosition = allQuotes.firstIndex { $0.stableKey == currentQuote.stableKey } ?? 0
+            candidate = allQuotes[(currentPosition + 1) % allQuotes.count]
+        }
+        guard let quote = candidate else { return }
+        isShowingRandomQuote = true
+        withAnimation(.easeInOut(duration: 0.35)) {
+            currentQuote = quote
+        }
+    }
+
     func isFavorite(_ quote: Quote) -> Bool {
-        favoriteIDs.contains(quote.id)
+        guard !quote.stableKey.isEmpty else { return false }
+        return favoriteKeys.contains(quote.stableKey)
     }
 
     func toggleFavorite(_ quote: Quote) {
-        if favoriteIDs.contains(quote.id) {
-            favoriteIDs.remove(quote.id)
-            favorites.removeAll { $0.id == quote.id }
+        let key = quote.stableKey
+        guard !key.isEmpty else { return }
+        if favoriteKeys.contains(key) {
+            favoriteKeys.remove(key)
+            favorites.removeAll { $0.stableKey == key }
         } else {
-            favoriteIDs.insert(quote.id)
+            favoriteKeys.insert(key)
             favorites.append(quote)
         }
         saveFavorites()

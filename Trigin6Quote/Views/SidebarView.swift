@@ -10,7 +10,7 @@ struct SidebarView: View {
 
     var body: some View {
         ZStack {
-            AppTheme.backgroundGradient(for: colorScheme)
+            AppBackgroundView()
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -214,6 +214,7 @@ struct SidebarItem: View {
 
 // MARK: - 预览
 
+#if DEBUG
 #Preview {
     SidebarView(selectedTab: .constant(.quotes))
         .frame(width: 200)
@@ -224,3 +225,4 @@ struct SidebarItem: View {
         .frame(width: 200)
         .colorScheme(.dark)
 }
+#endif

@@ -19,15 +19,19 @@ xcuserdata/
 
 # Build artifacts
 build/
+dist/
 DerivedData/
 *.app
 *.dmg
 *.ipa
 *.xcuserstate
 
-# Backups (本项目的本地备份目录)
-.backup_*/
+# Local backups
+.backups/
 
 # Editor
 .vscode/
 .idea/
+
+# Logs
+*.log
